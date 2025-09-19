@@ -1,8 +1,10 @@
 // import React from "react";
 import Search from "./components/Search";
 import { useState, useEffect } from "react";
+import { useDebounce } from "react-use";
 import Spinner from "./components/Spinner";
 import MovieCard from "./components/MovieCard";
+import { getTrendingMovies, updateSearchCount } from "./appwrite";
 
 interface Movie {
   id: number;
@@ -26,9 +28,18 @@ const API_OPTIONS = {
 
 const App = () => {
   const [searchTerm, setSearchTerm] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
+
   const [moviesList, setMoviesList] = useState<Movie[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const [trendingMovies, setTrendingMovies] = useState<Movie[]>([]);
+  const [trendingMoviesLoading, setTrendingMoviesLoading] = useState(false);
+  const [trendingMoviesErrorMessage, setTrendingMoviesErrorMessage] =
+    useState("");
+
+  useDebounce(() => setDebouncedSearchTerm(searchTerm), 700, [searchTerm]);
 
   const fetchMovies = async (query = "") => {
     setIsLoading(true);
@@ -39,7 +50,7 @@ const App = () => {
         : `${API_BASE_URL}/discover/movie?sort_by=popularity.desc`;
 
       const response = await fetch(endpoint, API_OPTIONS);
-      console.log(response);
+
       if (!response.ok) {
         throw new Error("Failed to fetch movies.");
       }
@@ -52,6 +63,10 @@ const App = () => {
       }
 
       setMoviesList(data.results || []);
+
+      if (query && data.results.length > 0) {
+        await updateSearchCount(query, data.results[0]);
+      }
     } catch (error) {
       setErrorMessage("An error occurred while fetching movies.");
     } finally {
@@ -59,9 +74,48 @@ const App = () => {
     }
   };
 
+  const loadTRendingMovies = async () => {
+    setTrendingMoviesLoading(true);
+    setTrendingMoviesErrorMessage("");
+    try {
+      const rows = await getTrendingMovies();
+
+      if (!rows || rows.length === 0) {
+        setTrendingMoviesErrorMessage("No trending movies found.");
+        return;
+      }
+
+      const movies: Movie[] =
+        rows?.map((row) => ({
+          id: row.movie_id,
+          title: row.searchTerm,
+          vote_average: 0,
+          poster_path:
+            row.poster_url?.replace("https://image.tmdb.org/t/pw500", "") || "",
+          original_language: "en",
+          release_date: "",
+        })) || [];
+
+      if (movies.length > 0) {
+        setTrendingMovies(movies);
+      }
+    } catch (error) {
+      console.error(`Error fetching trending movies: ${error}`);
+      setTrendingMoviesErrorMessage(
+        "An error occurred while fetching trending movies."
+      );
+    } finally {
+      setTrendingMoviesLoading(false);
+    }
+  };
+
   useEffect(() => {
-    fetchMovies(searchTerm);
-  }, [searchTerm]);
+    fetchMovies(debouncedSearchTerm);
+  }, [debouncedSearchTerm]);
+
+  useEffect(() => {
+    loadTRendingMovies();
+  }, []);
 
   return (
     <main>
@@ -77,8 +131,31 @@ const App = () => {
           <Search searchTerm={searchTerm} setSearchTerm={setSearchTerm} />
         </header>
 
+        {trendingMovies.length > 0 && (
+          <section className="trending">
+            <h2>Trending Movies</h2>
+
+            {trendingMoviesLoading ? (
+              <div className="my-2">
+                <Spinner />
+              </div>
+            ) : trendingMoviesErrorMessage ? (
+              <p className="text-red-500">{errorMessage}</p>
+            ) : (
+              <ul>
+                {trendingMovies.map((movie, index) => (
+                  <li key={movie.$id}>
+                    <p>{index + 1}</p>
+                    <img src={movie.poster_path} alt={movie.title} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         <section className="all-movies">
-          <h2 className="mt-[20px]">All Movies</h2>
+          <h2>All Movies</h2>
 
           {isLoading ? (
             <Spinner />
